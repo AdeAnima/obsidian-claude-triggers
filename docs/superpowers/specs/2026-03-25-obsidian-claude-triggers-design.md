@@ -31,7 +31,7 @@ An Obsidian plugin that triggers Claude Code CLI sessions in response to vault e
 │                                             │
 │  ┌──────────┐  ┌──────────┐  ┌───────────┐ │
 │  │ Event    │  │ Trigger  │  │ Settings  │ │
-│  │ Listener │→ │ Matcher  │→ │ Tab UI    │ │
+│  │ Listener │→ │ Matcher  │← │ Tab UI    │ │
 │  └──────────┘  └──────────┘  └───────────┘ │
 │                     ↓                       │
 │              ┌──────────┐                   │
@@ -85,9 +85,17 @@ Noted for later exploration:
 
 Core trigger logic is decoupled from Obsidian to enable these paths — same `triggers.json` schema consumed by either the plugin or a future standalone runner.
 
+## Constraints & Assumptions
+
+- **macOS only** for v1 (launchd, Tray plugin are macOS-specific)
+- **Obsidian 1.12+** required (CLI support)
+- **Claude Code CLI** must be installed and authenticated
+- **Node.js 22+** for build tooling
+- **Schema version:** `triggers.json` includes `"schemaVersion": 1` for future migrations
+
 ## Trigger Configuration Schema
 
-Triggers stored in `.obsidian/plugins/claude-triggers/triggers.json`.
+Triggers stored in `.obsidian/plugins/claude-triggers/triggers.json` with a top-level `schemaVersion` field.
 
 ```json
 {
@@ -135,12 +143,40 @@ Available in prompt strings:
 | `{{vaultPath}}` | Absolute vault root |
 | `{{content}}` | File contents at trigger time |
 
+### Schedule Trigger Example
+
+```json
+{
+  "id": "uuid",
+  "name": "Daily note summary",
+  "enabled": true,
+  "event": {
+    "type": "schedule",
+    "cron": "0 9 * * *",
+    "filters": {}
+  },
+  "prompt": "Read today's daily note and create a summary with action items.",
+  "options": {
+    "timeoutSeconds": 180,
+    "resumable": false
+  }
+}
+```
+
+For `schedule` triggers, `filters` are ignored — the prompt defines what to act on. `cron` field is required and only valid when `type` is `schedule`.
+
 ### Filters
 
 All optional, AND-combined:
 - `folders` — Only trigger in these folders (recursive)
 - `extensions` — File types (`.md`, `.canvas`, etc.)
 - `namePattern` — Regex on filename
+
+### Template Variables — `{{content}}` Handling
+
+`{{content}}` is resolved by writing file contents to a temp file and referencing it in the prompt as: `"Read the file at {{contentFile}} and..."`. This avoids shell argument length limits and injection risks. The temp file is cleaned up after execution.
+
+For prompts that don't use `{{content}}`, no temp file is created. The resolved prompt is passed directly to `claude -p`.
 
 ## Execution Queue
 
@@ -161,11 +197,27 @@ Event fires → Trigger matches → Job added to queue
 
 ### Job Execution Flow
 
-1. Resolve template variables (`{{filePath}}`, `{{content}}`, etc.)
-2. Spawn `claude -p "<resolved prompt>" --cwd <vault_path>` with per-trigger flags
-3. Capture stdout, stderr, and session ID
+1. Resolve template variables (`{{filePath}}`, `{{contentFile}}`, etc.)
+2. Spawn `claude -p "<resolved prompt>" --output-format json --cwd <vault_path>` with per-trigger flags
+3. Parse JSON response — extract `result`, `session_id`, `is_error`, `duration_ms`
 4. Log result to execution history
-5. Dequeue next job
+5. Clean up temp files (if `{{contentFile}}` was used)
+6. Dequeue next job
+
+### Session ID Capture
+
+The CLI's `--output-format json` flag returns structured JSON including `session_id`. Validated empirically:
+```json
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "session_id": "2a3a9736-65dd-441e-90b6-3b0191473854",
+  "result": "...",
+  "duration_ms": 3421
+}
+```
+This is the mechanism for resume support via `claude --resume <session_id>`.
 
 ### Queue Settings (global defaults, overridable per trigger)
 
@@ -193,6 +245,36 @@ Stored in `.obsidian/plugins/claude-triggers/history.json`. Last 100 entries.
 ```
 
 Session ID enables resuming via `claude --resume <session_id>`.
+
+## Error Handling
+
+### Process Lifecycle
+- **Timeout:** `SIGTERM` sent at timeout, `SIGKILL` after 5s grace period if still running
+- **Non-zero exit:** Job marked as `failed`, stderr captured in history entry's `error` field
+- **CLI not found at runtime:** Job fails immediately, notification shown, queue paused until health check passes
+
+### Queue Overflow
+- When `maxQueueSize` is reached, new jobs are **dropped with a notification** ("Queue full — skipped trigger 'X' for file 'Y'")
+- Obsidian notice (toast) shown for dropped jobs so the user is aware
+
+### Debounce Behavior
+- **Trailing-edge debounce** — timer resets on each event, fires once after silence
+- **Deduplication:** If a job for the same trigger + same file is already in the queue (pending), the queued job's template variables are re-resolved with latest content instead of adding a duplicate
+- **Obsidian quirk mitigation:** `modify` events within 500ms of a `create` event for the same file are suppressed (Obsidian fires both on new file creation)
+
+### Retry
+- When `retryOnFailure` is enabled: 1 retry after 5s delay
+- Template variables are re-resolved on retry (file content may have changed)
+- Retry inherits the same timeout as the original attempt
+
+### Notifications
+- **Job failed:** Obsidian notice with trigger name and error summary
+- **Queue full:** Obsidian notice listing dropped trigger
+- **CLI unavailable:** Persistent notice until resolved
+
+### History File Safety
+- Write to temp file, then atomic rename (prevents corruption on crash)
+- Pruned to 100 entries on each write (oldest dropped)
 
 ## Settings UI
 
@@ -269,8 +351,8 @@ Four tabs in the Obsidian settings panel:
 ### Build
 
 - **Monorepo:** pnpm workspaces
-- **Core:** Compiles to ESM, consumed by obsidian-plugin
-- **Plugin:** Built with esbuild → outputs `main.js` + `manifest.json` + `styles.css`
+- **Core:** TypeScript compiled to CommonJS (Obsidian uses CommonJS module system). Bundled into the plugin by esbuild — not a separate runtime dependency.
+- **Plugin:** Built with esbuild → single `main.js` bundle (includes core) + `manifest.json` + `styles.css`
 - **Dev:** `pnpm dev` watches both packages, symlinks output into vault's `.obsidian/plugins/claude-triggers/`
 
 ### Testing
