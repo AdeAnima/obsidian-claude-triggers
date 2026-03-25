@@ -9,12 +9,17 @@ export function shouldRunAt(cron: string, date: Date): boolean {
   const month = date.getMonth() + 1;
   const dayOfWeek = date.getDay(); // 0=Sunday
 
+  // Cron allows 7 for Sunday, but getDay() returns 0. Check both values on Sunday.
+  const dowMatch =
+    matchField(dowExpr, dayOfWeek, 0, 7) ||
+    (dayOfWeek === 0 && matchField(dowExpr, 7, 0, 7));
+
   return (
     matchField(minExpr, minute, 0, 59) &&
     matchField(hourExpr, hour, 0, 23) &&
     matchField(domExpr, dayOfMonth, 1, 31) &&
     matchField(monthExpr, month, 1, 12) &&
-    matchField(dowExpr, dayOfWeek, 0, 7)
+    dowMatch
   );
 }
 

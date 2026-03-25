@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExecutionQueue } from "../src/queue";
-import type { Job } from "../src/types";
+import { TIMEOUT_ERROR, type Job } from "../src/types";
 
 function makeJob(overrides: Partial<Job> = {}): Job {
   return {
@@ -73,5 +73,33 @@ describe("ExecutionQueue", () => {
     queue.enqueue(makeJob({ triggerId: "t1", filePath: "a.md", prompt: "new" }));
     expect(queue.size).toBe(1);
     expect(queue.peek()?.prompt).toBe("new");
+  });
+
+  it("sets timed_out status when error is 'Process timed out'", async () => {
+    const onJobComplete = vi.fn();
+    executor.mockImplementation((_job: Job, done: (r: null, e: string) => void) => {
+      setTimeout(() => done(null, TIMEOUT_ERROR), 10);
+    });
+    queue = new ExecutionQueue({ concurrency: 1, maxQueueSize: 5, executor, onJobComplete });
+
+    const job = makeJob();
+    queue.enqueue(job);
+
+    await vi.waitFor(() => expect(onJobComplete).toHaveBeenCalledOnce());
+    expect(job.status).toBe("timed_out");
+  });
+
+  it("sets failed status for non-timeout errors", async () => {
+    const onJobComplete = vi.fn();
+    executor.mockImplementation((_job: Job, done: (r: null, e: string) => void) => {
+      setTimeout(() => done(null, "Something went wrong"), 10);
+    });
+    queue = new ExecutionQueue({ concurrency: 1, maxQueueSize: 5, executor, onJobComplete });
+
+    const job = makeJob();
+    queue.enqueue(job);
+
+    await vi.waitFor(() => expect(onJobComplete).toHaveBeenCalledOnce());
+    expect(job.status).toBe("failed");
   });
 });

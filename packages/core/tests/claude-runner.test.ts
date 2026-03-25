@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { parseClaudeOutput } from "../src/claude-runner";
+import { describe, it, expect, vi } from "vitest";
+import { parseClaudeOutput, runClaude } from "../src/claude-runner";
 
 describe("parseClaudeOutput", () => {
   it("parses successful JSON output", () => {
@@ -39,5 +39,31 @@ describe("parseClaudeOutput", () => {
   it("throws on missing session_id", () => {
     const json = JSON.stringify({ type: "result", result: "ok" });
     expect(() => parseClaudeOutput(json)).toThrow("session_id");
+  });
+});
+
+describe("runClaude", () => {
+  it("calls onComplete only once when spawn fails", async () => {
+    const onComplete = vi.fn();
+    const { promise } = await new Promise<{ promise: Promise<void> }>((outerResolve) => {
+      const completionPromise = new Promise<void>((resolve) => {
+        onComplete.mockImplementation(() => resolve());
+      });
+      runClaude({
+        claudePath: "/nonexistent/binary/path",
+        prompt: "test",
+        cwd: "/tmp",
+        timeoutMs: 5000,
+        onComplete,
+      });
+      outerResolve({ promise: completionPromise });
+    });
+
+    await promise;
+    // Give time for any second callback to fire
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(null, expect.stringContaining("Failed to spawn claude"));
   });
 });

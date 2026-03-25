@@ -1,4 +1,4 @@
-import type { Job, ClaudeResult } from "./types";
+import { TIMEOUT_ERROR, type Job, type ClaudeResult } from "./types";
 
 export type JobExecutor = (
   job: Job,
@@ -67,7 +67,7 @@ export class ExecutionQueue {
 
       this.opts.executor(job, (result, error) => {
         this.running--;
-        job.status = error ? "failed" : "completed";
+        job.status = error === TIMEOUT_ERROR ? "timed_out" : error ? "failed" : "completed";
         this.opts.onJobComplete?.(job, result, error);
         this.drain();
       });

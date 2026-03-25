@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "child_process";
-import type { ClaudeResult } from "./types";
+import { TIMEOUT_ERROR, type ClaudeResult } from "./types";
 
 export function parseClaudeOutput(stdout: string): ClaudeResult {
   let parsed: Record<string, unknown>;
@@ -46,6 +46,7 @@ export function runClaude(options: RunClaudeOptions): { process: ChildProcess; a
   let stdout = "";
   let stderr = "";
   let killed = false;
+  let completed = false;
   let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
   let killHandle: ReturnType<typeof setTimeout> | null = null;
 
@@ -67,11 +68,13 @@ export function runClaude(options: RunClaudeOptions): { process: ChildProcess; a
   }, options.timeoutMs);
 
   proc.on("close", (code) => {
+    if (completed) return;
+    completed = true;
     if (timeoutHandle) clearTimeout(timeoutHandle);
     if (killHandle) clearTimeout(killHandle);
 
     if (killed) {
-      options.onComplete(null, "Process timed out");
+      options.onComplete(null, TIMEOUT_ERROR);
       return;
     }
 
@@ -93,6 +96,8 @@ export function runClaude(options: RunClaudeOptions): { process: ChildProcess; a
   });
 
   proc.on("error", (err) => {
+    if (completed) return;
+    completed = true;
     if (timeoutHandle) clearTimeout(timeoutHandle);
     if (killHandle) clearTimeout(killHandle);
     options.onComplete(null, `Failed to spawn claude: ${err.message}`);

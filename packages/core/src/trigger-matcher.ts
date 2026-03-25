@@ -15,7 +15,11 @@ export function matchTrigger(trigger: Trigger, event: VaultEvent): boolean {
   }
 
   if (filters.extensions && filters.extensions.length > 0) {
-    if (!filters.extensions.includes(event.extension)) return false;
+    const eventExt = event.extension.replace(/^\./, "");
+    const matchesExt = filters.extensions.some(
+      (ext) => ext.replace(/^\./, "") === eventExt
+    );
+    if (!matchesExt) return false;
   }
 
   if (filters.namePattern) {

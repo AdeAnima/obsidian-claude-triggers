@@ -57,6 +57,7 @@ export interface TemplateContext {
 }
 
 // Execution
+export const TIMEOUT_ERROR = "Process timed out" as const;
 export type JobStatus = "pending" | "running" | "completed" | "failed" | "timed_out";
 
 export interface Job {

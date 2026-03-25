@@ -69,6 +69,22 @@ describe("matchTrigger", () => {
     expect(matchTrigger(trigger, { ...baseEvent, extension: ".canvas" })).toBe(false);
   });
 
+  it("matches extension filter with mixed dot formats", () => {
+    // Filter has "md" (no dot), event has ".md" (with dot)
+    const trigger = {
+      ...baseTrigger,
+      event: { ...baseTrigger.event, filters: { extensions: ["md"] } },
+    };
+    expect(matchTrigger(trigger, baseEvent)).toBe(true);
+
+    // Filter has ".canvas" (with dot), event has "canvas" (no dot)
+    const triggerDot = {
+      ...baseTrigger,
+      event: { ...baseTrigger.event, filters: { extensions: [".canvas"] } },
+    };
+    expect(matchTrigger(triggerDot, { ...baseEvent, extension: "canvas" })).toBe(true);
+  });
+
   it("matches namePattern regex", () => {
     const trigger = {
       ...baseTrigger,

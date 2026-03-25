@@ -4,16 +4,13 @@ import type { VaultEvent } from "@obsidian-claude-triggers/core";
 export type EventCallback = (event: VaultEvent) => void;
 
 export class VaultEventListener {
-  private debouncers = new Map<string, ReturnType<typeof setTimeout>>();
   private recentCreates = new Map<string, number>(); // filePath → timestamp
   private callback: EventCallback;
-  private debounceMs: number;
   private vault: Vault;
 
-  constructor(vault: Vault, callback: EventCallback, defaultDebounceMs: number = 2000) {
+  constructor(vault: Vault, callback: EventCallback) {
     this.vault = vault;
     this.callback = callback;
-    this.debounceMs = defaultDebounceMs;
   }
 
   private toVaultEvent(file: TAbstractFile, type: VaultEvent["type"], oldPath?: string): VaultEvent | null {
@@ -44,18 +41,7 @@ export class VaultEventListener {
     const createTime = this.recentCreates.get(event.filePath);
     if (createTime && Date.now() - createTime < 500) return;
 
-    // Trailing-edge debounce
-    const key = `modify:${event.filePath}`;
-    const existing = this.debouncers.get(key);
-    if (existing) clearTimeout(existing);
-
-    this.debouncers.set(
-      key,
-      setTimeout(() => {
-        this.debouncers.delete(key);
-        this.callback(event);
-      }, this.debounceMs)
-    );
+    this.callback(event);
   };
 
   onFileDelete = (file: TAbstractFile) => {
@@ -69,10 +55,6 @@ export class VaultEventListener {
   };
 
   destroy(): void {
-    for (const timer of this.debouncers.values()) {
-      clearTimeout(timer);
-    }
-    this.debouncers.clear();
     this.recentCreates.clear();
   }
 }
