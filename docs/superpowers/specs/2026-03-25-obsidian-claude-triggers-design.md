@@ -141,7 +141,8 @@ Available in prompt strings:
 | `{{fileName}}` | File name only |
 | `{{folder}}` | Parent folder |
 | `{{vaultPath}}` | Absolute vault root |
-| `{{content}}` | File contents at trigger time |
+| `{{content}}` | File contents at trigger time (see Content Handling below) |
+| `{{contentFile}}` | Path to temp file with contents (use when content is large) |
 
 ### Schedule Trigger Example
 
@@ -172,11 +173,13 @@ All optional, AND-combined:
 - `extensions` — File types (`.md`, `.canvas`, etc.)
 - `namePattern` — Regex on filename
 
-### Template Variables — `{{content}}` Handling
+### Template Variables — Content Handling
 
-`{{content}}` is resolved by writing file contents to a temp file and referencing it in the prompt as: `"Read the file at {{contentFile}} and..."`. This avoids shell argument length limits and injection risks. The temp file is cleaned up after execution.
+Two options for file content in prompts:
+- `{{content}}` — Inlines file contents directly. Safe for small files (<10KB). Content is shell-escaped.
+- `{{contentFile}}` — Writes contents to a temp file, resolves to the temp path. Use for large files or when shell escaping is a concern. Temp file cleaned up after execution.
 
-For prompts that don't use `{{content}}`, no temp file is created. The resolved prompt is passed directly to `claude -p`.
+For prompts using neither, no file I/O occurs. The 500ms create-modify suppression window is independent of per-trigger `debounceMs`.
 
 ## Execution Queue
 
@@ -240,7 +243,8 @@ Stored in `.obsidian/plugins/claude-triggers/history.json`. Last 100 entries.
   "timestamp": "2026-03-25T14:30:00Z",
   "duration": 12400,
   "status": "completed",
-  "outputPreview": "Added frontmatter and 3 tags..."
+  "outputPreview": "Added frontmatter and 3 tags...",
+  "error": null
 }
 ```
 
