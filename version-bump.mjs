@@ -1,6 +1,11 @@
 import { readFileSync, writeFileSync } from "fs";
 
-const targetVersion = process.env.npm_package_version;
+const targetVersion = process.env.npm_package_version ?? process.argv[2];
+
+if (!targetVersion) {
+  console.error("Usage: node version-bump.mjs <version>");
+  process.exit(1);
+}
 
 // Update root manifest.json
 const rootManifest = JSON.parse(readFileSync("manifest.json", "utf8"));

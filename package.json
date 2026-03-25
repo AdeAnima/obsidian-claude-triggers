@@ -4,8 +4,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "dev": "pnpm -r --parallel dev",
-    "test": "pnpm -r test",
-    "lint": "tsc --noEmit -p packages/core/tsconfig.json && eslint packages/obsidian-plugin/src/",
+    "test": "pnpm -r --if-present test",
+    "lint": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p packages/obsidian-plugin/tsconfig.json && eslint packages/obsidian-plugin/src/",
     "version": "node version-bump.mjs"
   },
   "devDependencies": {
