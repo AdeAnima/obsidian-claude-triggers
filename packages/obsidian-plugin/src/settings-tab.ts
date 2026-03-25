@@ -1,5 +1,9 @@
-import { PluginSettingTab, Setting, App } from "obsidian";
+import { PluginSettingTab, Setting, App, Notice } from "obsidian";
+import { runClaude } from "@obsidian-claude-triggers/core";
 import type ClaudeTriggersPlugin from "./main";
+import { TriggerEditorModal } from "./trigger-editor";
+import { getHealthStatus } from "./health-check";
+import * as path from "path";
 
 export class ClaudeTriggersSettingTab extends PluginSettingTab {
   plugin: ClaudeTriggersPlugin;
@@ -13,9 +17,15 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "Claude Triggers" });
+    this.renderGeneral(containerEl);
+    this.renderTriggers(containerEl);
+    this.renderHistory(containerEl);
+    this.renderStatus(containerEl);
+  }
 
-    // Global enable toggle
+  private renderGeneral(containerEl: HTMLElement): void {
+    containerEl.createEl("h2", { text: "General" });
+
     new Setting(containerEl)
       .setName("Enable triggers")
       .setDesc("Master switch for all trigger processing")
@@ -26,7 +36,6 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
         })
       );
 
-    // Claude CLI path
     new Setting(containerEl)
       .setName("Claude CLI path")
       .setDesc("Path to the claude executable (auto-detected)")
@@ -40,7 +49,6 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
           })
       );
 
-    // Concurrency
     new Setting(containerEl)
       .setName("Default concurrency")
       .setDesc("Max parallel Claude sessions (1-3)")
@@ -56,7 +64,6 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
           })
       );
 
-    // Default timeout
     new Setting(containerEl)
       .setName("Default timeout (seconds)")
       .setDesc("Per-trigger timeout if not specified (10-600)")
@@ -73,7 +80,6 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
           })
       );
 
-    // Max queue size
     new Setting(containerEl)
       .setName("Max queue size")
       .setDesc("Jobs dropped when queue exceeds this (1-100)")
@@ -89,5 +95,131 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
             }
           })
       );
+  }
+
+  private renderTriggers(containerEl: HTMLElement): void {
+    containerEl.createEl("h2", { text: "Triggers" });
+
+    new Setting(containerEl)
+      .setName("Add trigger")
+      .addButton((btn) =>
+        btn.setButtonText("+ New Trigger").setCta().onClick(() => {
+          new TriggerEditorModal(this.app, null, async (trigger) => {
+            this.plugin.triggers.push(trigger);
+            await this.plugin.saveTriggers();
+            this.display();
+          }).open();
+        })
+      );
+
+    for (const trigger of this.plugin.triggers) {
+      const setting = new Setting(containerEl)
+        .setName(trigger.name || "(unnamed)")
+        .setDesc(`${trigger.event.type}${trigger.event.cron ? ` — ${trigger.event.cron}` : ""}`)
+        .addToggle((toggle) =>
+          toggle.setValue(trigger.enabled).onChange(async (value) => {
+            trigger.enabled = value;
+            await this.plugin.saveTriggers();
+          })
+        )
+        .addButton((btn) =>
+          btn.setButtonText("Edit").onClick(() => {
+            new TriggerEditorModal(this.app, trigger, async (updated) => {
+              const idx = this.plugin.triggers.findIndex((t) => t.id === updated.id);
+              if (idx !== -1) this.plugin.triggers[idx] = updated;
+              await this.plugin.saveTriggers();
+              this.display();
+            }).open();
+          })
+        )
+        .addButton((btn) =>
+          btn.setButtonText("Delete").setWarning().onClick(async () => {
+            this.plugin.triggers = this.plugin.triggers.filter((t) => t.id !== trigger.id);
+            await this.plugin.saveTriggers();
+            this.display();
+          })
+        );
+    }
+  }
+
+  private renderHistory(containerEl: HTMLElement): void {
+    containerEl.createEl("h2", { text: "History" });
+
+    const entries = this.plugin.history.getAll().reverse();
+
+    if (entries.length === 0) {
+      containerEl.createEl("p", { text: "No execution history yet.", cls: "setting-item-description" });
+      return;
+    }
+
+    new Setting(containerEl)
+      .setName("Clear history")
+      .addButton((btn) =>
+        btn.setButtonText("Clear").setWarning().onClick(async () => {
+          this.plugin.history.clear();
+          this.display();
+        })
+      );
+
+    for (const entry of entries) {
+      const statusBadge = entry.status === "completed" ? "✓" : entry.status === "timed_out" ? "⏱" : "✗";
+      const desc = [
+        entry.timestamp.slice(0, 19).replace("T", " "),
+        `${Math.round(entry.duration / 1000)}s`,
+        entry.error ? entry.error.slice(0, 80) : entry.outputPreview?.slice(0, 80) ?? "",
+      ].join(" — ");
+
+      const setting = new Setting(containerEl)
+        .setName(`${statusBadge} ${entry.triggerName}`)
+        .setDesc(desc);
+
+      // Resume button for entries with sessionId (amendment #5)
+      if (entry.sessionId) {
+        setting.addButton((btn) =>
+          btn.setButtonText("Resume").onClick(() => {
+            runClaude({
+              claudePath: this.plugin.settings.claudePath,
+              prompt: "",
+              cwd: (this.app.vault.adapter as any).basePath,
+              extraFlags: ["--resume", entry.sessionId!],
+              timeoutMs: this.plugin.settings.defaultTimeoutSeconds * 1000,
+              onComplete: (result, error) => {
+                if (error) {
+                  new Notice(`Resume failed: ${error.slice(0, 100)}`);
+                } else {
+                  new Notice("Session resumed successfully");
+                }
+              },
+            });
+            new Notice("Resuming session...");
+          })
+        );
+      }
+    }
+  }
+
+  private renderStatus(containerEl: HTMLElement): void {
+    containerEl.createEl("h2", { text: "Status" });
+
+    const statusEl = containerEl.createDiv({ cls: "claude-triggers-status" });
+    statusEl.createEl("p", { text: "Checking..." });
+
+    const pluginsDir = path.join((this.app.vault.adapter as any).basePath, ".obsidian/plugins");
+    getHealthStatus(this.plugin.settings.claudePath, pluginsDir).then((status) => {
+      statusEl.empty();
+
+      const addRow = (label: string, value: string, ok: boolean) => {
+        const row = statusEl.createDiv({ cls: "setting-item" });
+        row.createEl("span", { text: `${ok ? "✓" : "✗"} ${label}: ` });
+        row.createEl("span", { text: value });
+      };
+
+      addRow("CLI found", status.cliFound ? `${status.cliPath} (${status.cliVersion})` : "Not found", status.cliFound);
+      addRow("Authenticated", status.authenticated ? "Yes" : "No", status.authenticated);
+      addRow("Tray plugin", status.trayPluginInstalled ? "Installed" : "Not installed (optional)", status.trayPluginInstalled);
+
+      const queueInfo = `${this.plugin.queue.activeCount} running, ${this.plugin.queue.size} pending`;
+      addRow("Queue", queueInfo, true);
+    });
   }
 }
