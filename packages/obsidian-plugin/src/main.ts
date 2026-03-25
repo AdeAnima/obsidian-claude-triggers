@@ -18,6 +18,7 @@ import {
 } from "@obsidian-claude-triggers/core";
 import { VaultEventListener } from "./event-listener";
 import { getHealthStatus } from "./health-check";
+import { ClaudeTriggersSettingTab } from "./settings-tab";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
@@ -53,6 +54,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.addSettingTab(new ClaudeTriggersSettingTab(this.app, this));
     await this.loadTriggers();
     this.loadHistory();
 
