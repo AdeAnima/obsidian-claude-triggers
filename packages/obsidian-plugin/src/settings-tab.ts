@@ -1,7 +1,8 @@
+/* eslint-disable obsidianmd/ui/sentence-case -- proper nouns (Claude, CLI) are intentionally capitalized */
 import { PluginSettingTab, Setting, App, Notice } from "obsidian";
 import { runClaude } from "@obsidian-claude-triggers/core";
 import type ClaudeTriggersPlugin from "./main";
-import { TriggerEditorModal } from "./trigger-editor";
+import { TriggerEditorModal, type TriggerEditorTestConfig } from "./trigger-editor";
 import { getHealthStatus } from "./health-check";
 import * as path from "path";
 
@@ -24,7 +25,7 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
   }
 
   private renderGeneral(containerEl: HTMLElement): void {
-    containerEl.createEl("h2", { text: "General" });
+    new Setting(containerEl).setName("Configuration").setHeading();
 
     new Setting(containerEl)
       .setName("Enable triggers")
@@ -97,23 +98,29 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
       );
   }
 
+  private getTestConfig(): TriggerEditorTestConfig {
+    return {
+      claudePath: this.plugin.settings.claudePath,
+      vaultPath: this.plugin.getVaultBasePath(),
+    };
+  }
+
   private renderTriggers(containerEl: HTMLElement): void {
-    containerEl.createEl("h2", { text: "Triggers" });
+    new Setting(containerEl).setName("Triggers").setHeading();
 
     new Setting(containerEl)
       .setName("Add trigger")
       .addButton((btn) =>
-        btn.setButtonText("+ New Trigger").setCta().onClick(() => {
-          new TriggerEditorModal(this.app, null, async (trigger) => {
+        btn.setButtonText("+ New trigger").setCta().onClick(() => {
+          new TriggerEditorModal(this.app, null, (trigger) => {
             this.plugin.triggers.push(trigger);
-            await this.plugin.saveTriggers();
-            this.display();
-          }).open();
+            void this.plugin.saveTriggers().then(() => this.display());
+          }, this.getTestConfig()).open();
         })
       );
 
     for (const trigger of this.plugin.triggers) {
-      const setting = new Setting(containerEl)
+      new Setting(containerEl)
         .setName(trigger.name || "(unnamed)")
         .setDesc(`${trigger.event.type}${trigger.event.cron ? ` — ${trigger.event.cron}` : ""}`)
         .addToggle((toggle) =>
@@ -124,12 +131,11 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
         )
         .addButton((btn) =>
           btn.setButtonText("Edit").onClick(() => {
-            new TriggerEditorModal(this.app, trigger, async (updated) => {
+            new TriggerEditorModal(this.app, trigger, (updated) => {
               const idx = this.plugin.triggers.findIndex((t) => t.id === updated.id);
               if (idx !== -1) this.plugin.triggers[idx] = updated;
-              await this.plugin.saveTriggers();
-              this.display();
-            }).open();
+              void this.plugin.saveTriggers().then(() => this.display());
+            }, this.getTestConfig()).open();
           })
         )
         .addButton((btn) =>
@@ -143,7 +149,7 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
   }
 
   private renderHistory(containerEl: HTMLElement): void {
-    containerEl.createEl("h2", { text: "History" });
+    new Setting(containerEl).setName("History").setHeading();
 
     const entries = this.plugin.history.getAll().reverse();
 
@@ -155,8 +161,9 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Clear history")
       .addButton((btn) =>
-        btn.setButtonText("Clear").setWarning().onClick(async () => {
+        btn.setButtonText("Clear").setWarning().onClick(() => {
           this.plugin.history.clear();
+          this.plugin.saveHistory();
           this.display();
         })
       );
@@ -180,7 +187,7 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
             runClaude({
               claudePath: this.plugin.settings.claudePath,
               prompt: "",
-              cwd: (this.app.vault.adapter as any).basePath,
+              cwd: this.plugin.getVaultBasePath(),
               extraFlags: ["--resume", entry.sessionId!],
               timeoutMs: this.plugin.settings.defaultTimeoutSeconds * 1000,
               onComplete: (result, error) => {
@@ -199,13 +206,13 @@ export class ClaudeTriggersSettingTab extends PluginSettingTab {
   }
 
   private renderStatus(containerEl: HTMLElement): void {
-    containerEl.createEl("h2", { text: "Status" });
+    new Setting(containerEl).setName("Status").setHeading();
 
     const statusEl = containerEl.createDiv({ cls: "claude-triggers-status" });
     statusEl.createEl("p", { text: "Checking..." });
 
-    const pluginsDir = path.join((this.app.vault.adapter as any).basePath, ".obsidian/plugins");
-    getHealthStatus(this.plugin.settings.claudePath, pluginsDir).then((status) => {
+    const pluginsDir = path.join(this.plugin.getVaultBasePath(), this.app.vault.configDir + "/plugins");
+    void getHealthStatus(this.plugin.settings.claudePath, pluginsDir).then((status) => {
       statusEl.empty();
 
       const addRow = (label: string, value: string, ok: boolean) => {

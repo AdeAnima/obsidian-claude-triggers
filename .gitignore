@@ -1,5 +1,7 @@
 node_modules/
 dist/
-main.js
 *.js.map
 .DS_Store
+
+# Build artifacts
+packages/obsidian-plugin/main.js

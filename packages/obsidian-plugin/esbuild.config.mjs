@@ -24,7 +24,7 @@ const context = await esbuild.context({
     ...builtins,
   ],
   format: "cjs",
-  target: "ES2022",
+  target: "es2018",
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,

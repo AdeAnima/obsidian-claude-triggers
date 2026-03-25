@@ -1,0 +1,9 @@
+{
+  "id": "claude-triggers",
+  "name": "Claude Triggers",
+  "version": "0.1.0",
+  "minAppVersion": "1.12.0",
+  "description": "Trigger Claude Code CLI sessions from vault events and schedules",
+  "author": "Marten Westphal",
+  "isDesktopOnly": true
+}

@@ -1,4 +1,4 @@
-import { Plugin, Notice, TFile } from "obsidian";
+import { Plugin, Notice, TFile, Modal, FileSystemAdapter } from "obsidian";
 import {
   DEFAULT_SETTINGS,
   findMatchingTriggers,
@@ -19,9 +19,51 @@ import {
 import { VaultEventListener } from "./event-listener";
 import { getHealthStatus } from "./health-check";
 import { ClaudeTriggersSettingTab } from "./settings-tab";
+import { TriggerEditorModal } from "./trigger-editor";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+
+class WelcomeModal extends Modal {
+  private plugin: ClaudeTriggersPlugin;
+
+  constructor(plugin: ClaudeTriggersPlugin) {
+    super(plugin.app);
+    this.plugin = plugin;
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.empty();
+    /* eslint-disable obsidianmd/ui/sentence-case -- proper noun */
+    contentEl.createEl("h2", { text: "Welcome to Claude Triggers" });
+    contentEl.createEl("p", {
+      text: "Claude Triggers lets you run Claude automatically when files change in your vault. Create a trigger to get started.",
+    });
+    /* eslint-enable obsidianmd/ui/sentence-case */
+
+    const btnContainer = contentEl.createDiv({ cls: "modal-button-container" });
+    const btn = btnContainer.createEl("button", {
+      text: "Create first trigger",
+      cls: "mod-cta",
+    });
+    btn.addEventListener("click", () => {
+      this.close();
+      const testConfig = {
+        claudePath: this.plugin.settings.claudePath,
+        vaultPath: this.plugin.getVaultBasePath(),
+      };
+      new TriggerEditorModal(this.plugin.app, null, (trigger) => {
+        this.plugin.triggers.push(trigger);
+        void this.plugin.saveTriggers();
+      }, testConfig).open();
+    });
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
 
 export default class ClaudeTriggersPlugin extends Plugin {
   settings: PluginSettings = { ...DEFAULT_SETTINGS };
@@ -34,22 +76,26 @@ export default class ClaudeTriggersPlugin extends Plugin {
   // Per-trigger debounce timers keyed by triggerId+filePath (amendment #1)
   private triggerDebouncers = new Map<string, ReturnType<typeof setTimeout>>();
 
+  getVaultBasePath(): string {
+    const adapter = this.app.vault.adapter;
+    if (adapter instanceof FileSystemAdapter) {
+      return adapter.getBasePath();
+    }
+    throw new Error("Vault adapter is not a FileSystemAdapter");
+  }
+
   private get triggersPath(): string {
     return path.join(
-      (this.app.vault.adapter as any).basePath,
-      ".obsidian/plugins/claude-triggers/triggers.json"
+      this.getVaultBasePath(),
+      this.app.vault.configDir + "/plugins/claude-triggers/triggers.json"
     );
   }
 
   private get historyPath(): string {
     return path.join(
-      (this.app.vault.adapter as any).basePath,
-      ".obsidian/plugins/claude-triggers/history.json"
+      this.getVaultBasePath(),
+      this.app.vault.configDir + "/plugins/claude-triggers/history.json"
     );
-  }
-
-  private get vaultPath(): string {
-    return (this.app.vault.adapter as any).basePath;
   }
 
   async onload() {
@@ -80,7 +126,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
 
       // Welcome modal if no triggers (amendment #4)
       if (this.triggers.length === 0) {
-        new Notice("Claude Triggers: No triggers configured. Open Settings → Claude Triggers to create one.", 10000);
+        new WelcomeModal(this).open();
       }
     });
 
@@ -89,9 +135,9 @@ export default class ClaudeTriggersPlugin extends Plugin {
     this.scheduler.start();
 
     // Health check on startup
-    this.checkHealth();
+    void this.checkHealth();
 
-    console.log("Claude Triggers: loaded");
+    console.debug("Claude Triggers: loaded");
   }
 
   onunload() {
@@ -102,15 +148,17 @@ export default class ClaudeTriggersPlugin extends Plugin {
       clearTimeout(timer);
     }
     this.triggerDebouncers.clear();
-    console.log("Claude Triggers: unloaded");
+    console.debug("Claude Triggers: unloaded");
   }
 
   private async checkHealth() {
-    const pluginsDir = path.join(this.vaultPath, ".obsidian/plugins");
+    const pluginsDir = path.join(this.getVaultBasePath(), this.app.vault.configDir + "/plugins");
     const status = await getHealthStatus(this.settings.claudePath, pluginsDir);
     if (!status.cliFound) {
+      // eslint-disable-next-line obsidianmd/ui/sentence-case -- proper noun prefix
       new Notice("Claude Triggers: claude CLI not found. Check plugin settings.", 10000);
     } else if (!status.authenticated) {
+      // eslint-disable-next-line obsidianmd/ui/sentence-case -- proper noun prefix
       new Notice("Claude Triggers: claude CLI not authenticated. Run 'claude auth' in your terminal.", 10000);
     }
   }
@@ -128,7 +176,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
         debounceKey,
         setTimeout(() => {
           this.triggerDebouncers.delete(debounceKey);
-          this.enqueueTrigger(trigger, event);
+          void this.enqueueTrigger(trigger, event);
         }, trigger.options.debounceMs)
       );
     }
@@ -139,7 +187,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
     for (const trigger of this.triggers) {
       if (!trigger.enabled || trigger.event.type !== "schedule" || !trigger.event.cron) continue;
       if (shouldRunAt(trigger.event.cron, now)) {
-        this.enqueueTrigger(trigger);
+        void this.enqueueTrigger(trigger);
       }
     }
   }
@@ -149,7 +197,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
       filePath: event?.filePath ?? "",
       fileName: event?.fileName ?? "",
       folder: event?.folder ?? "",
-      vaultPath: this.vaultPath,
+      vaultPath: this.getVaultBasePath(),
     };
 
     // Read file content if template uses {{content}} or {{contentFile}}
@@ -179,12 +227,12 @@ export default class ClaudeTriggersPlugin extends Plugin {
     const timeout = trigger.options.timeoutSeconds ?? this.settings.defaultTimeoutSeconds;
 
     const job: Job = {
-      id: crypto.randomUUID(),
+      id: globalThis.crypto.randomUUID(),
       triggerId: trigger.id,
       triggerName: trigger.name,
       prompt: resolvedPrompt,
       status: "pending",
-      vaultPath: this.vaultPath,
+      vaultPath: this.getVaultBasePath(),
       claudeFlags: trigger.options.claudeFlags,
       timeoutSeconds: timeout,
       retryOnFailure: trigger.options.retryOnFailure ?? false,
@@ -217,8 +265,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
       sessionId: result?.session_id ?? null,
       timestamp: new Date().toISOString(),
       duration: result?.duration_ms ?? 0,
-      status: (error ? (error === "Process timed out" ? "timed_out" : "failed") : "completed") as
-        "completed" | "failed" | "timed_out",
+      status: error ? (error === "Process timed out" ? "timed_out" as const : "failed" as const) : "completed" as const,
       outputPreview: result?.result?.slice(0, 200) ?? null,
       error,
     };
@@ -233,7 +280,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
     // Retry logic
     if (error && error !== "Process timed out" && job.retryOnFailure) {
       setTimeout(() => {
-        const retryJob = { ...job, id: crypto.randomUUID(), retryOnFailure: false, createdAt: Date.now() };
+        const retryJob = { ...job, id: globalThis.crypto.randomUUID(), retryOnFailure: false, createdAt: Date.now() };
         this.queue.enqueue(retryJob);
       }, 5000);
     }
@@ -242,7 +289,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
   async loadTriggers() {
     try {
       const raw = fs.readFileSync(this.triggersPath, "utf-8");
-      const store: TriggerStore = JSON.parse(raw);
+      const store: TriggerStore = JSON.parse(raw) as TriggerStore;
       this.triggers = store.triggers ?? [];
     } catch {
       this.triggers = [];
@@ -267,7 +314,7 @@ export default class ClaudeTriggersPlugin extends Plugin {
     }
   }
 
-  private saveHistory() {
+  saveHistory() {
     try {
       const dir = path.dirname(this.historyPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -280,7 +327,8 @@ export default class ClaudeTriggersPlugin extends Plugin {
   }
 
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const data = (await this.loadData()) as Partial<PluginSettings> | null;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, data ?? {});
   }
 
   async saveSettings() {
